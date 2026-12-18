@@ -203,13 +203,63 @@ vertex VertexTextureOut vertex_textures(const VertexTextureIn vertexIn [[ stage_
     return(vertex_out);
 }
 
+//\/\/\/\/\/\/\/\/\/\/\/\/\/\/
+// Color conversion of textures and movies
+//\/\/\/\/\/\/\/\/\/\/\/\/\/\/
+// Converts texture values encoded in a source color space (such as sRGB
+// images or Rec.709 movies) to the values to draw on the display:
+//   1) decode the source tone curve to linear source rgb
+//   2) multiply by matrix (source linear rgb -> XYZ -> display linear rgb)
+//   3) clip to the display gamut (0-1)
+//   4) encode with the display's lookup table, which inverts what the
+//      loaded gamma table and the display's native response do
+// When enabled is 0 (a texture in display values, or no conversion set),
+// texture values are drawn unchanged. Must match mglColorConversion in
+// mglColorRenderingConfig.swift.
+struct mglColorConversion {
+    float3x3 matrix;     // source linear rgb -> display linear rgb
+    float4 curve0;       // source tone curve parameters g, a, b, c
+    float4 curve1;       // source tone curve parameters d, e, f (and unused)
+    uint enabled;        // 0 to draw texture values unchanged
+    uint lutLength;      // number of entries in the encode lookup table
+};
+
+// Source tone curve (the ICC parametric curve): linear = (a*v+b)^g + e for v >= d, else c*v + f.
+// sRGB is g=2.4 a=1/1.055 b=0.055/1.055 c=1/12.92 d=0.04045 e=f=0; a pure gamma is a=1 and the rest 0.
+static float decodeChannel(float v, constant mglColorConversion &cc) {
+    v = clamp(v, 0.0, 1.0);
+    if (v >= cc.curve1[0]) return pow(max(cc.curve0[1] * v + cc.curve0[2], 0.0), cc.curve0[0]) + cc.curve1[1];
+    return cc.curve0[3] * v + cc.curve1[2];
+}
+
+// Look up a linear display value (0-1) in one channel of the encode table, interpolating linearly.
+static float encodeChannel(float x, uint channel, texture2d<float, access::read> lut, uint n) {
+    float position = clamp(x, 0.0, 1.0) * float(n - 1);
+    uint i0 = min(uint(position), n - 1);
+    uint i1 = min(i0 + 1, n - 1);
+    float t = position - float(i0);
+    return mix(lut.read(uint2(i0, 0))[channel], lut.read(uint2(i1, 0))[channel], t);
+}
+
+static float3 convertColor(float3 c, constant mglColorConversion &cc, texture2d<float, access::read> lut) {
+    if (cc.enabled == 0) return c;
+    float3 linearSource = float3(decodeChannel(c[0], cc), decodeChannel(c[1], cc), decodeChannel(c[2], cc));
+    float3 linearDisplay = clamp(cc.matrix * linearSource, 0.0, 1.0);
+    return float3(encodeChannel(linearDisplay[0], 0, lut, cc.lutLength),
+                  encodeChannel(linearDisplay[1], 1, lut, cc.lutLength),
+                  encodeChannel(linearDisplay[2], 2, lut, cc.lutLength));
+}
+
 fragment float4 fragment_textures(VertexTextureOut in [[stage_in]],
                                   texture2d<float> myTexture [[texture(0)]],
                                   sampler mySampler [[sampler(0)]] ,
-                                  constant float &phase [[buffer(2)]]) {
+                                  constant float &phase [[buffer(2)]],
+                                  constant mglColorConversion &colorConversion [[buffer(3)]],
+                                  texture2d<float, access::read> encodeLUT [[texture(1)]]) {
     float4 c = myTexture.sample(mySampler, in.texCoords+phase);
     float4 calpha = myTexture.sample(mySampler, in.texCoords);
-    return(float4(c[0], c[1], c[2], calpha[3]));
+    float3 rgb = convertColor(float3(c[0], c[1], c[2]), colorConversion, encodeLUT);
+    return(float4(rgb, calpha[3]));
 }
 
 //\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/

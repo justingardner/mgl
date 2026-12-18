@@ -593,6 +593,58 @@ class mglMovieStatusCommand : mglCommand {
 }
 
 //++//++//++//++//++//++//++//++//++//++//++//++//++//++//++//++
+// movie color info command: returns the color tags of the movie's
+// video track so that the client can choose its source color space
+//++//++//++//++//++//++//++//++//++//++//++//++//++//++//++//++
+class mglMovieGetColorInfoCommand : mglCommand {
+    var movieNumber: UInt32 = 0
+    var movie: mglMovie? = nil
+
+    init?(commandInterface: mglCommandInterface, logger: mglLogger) {
+        guard let movieNumber = commandInterface.readUInt32() else {
+            return nil
+        }
+        self.movieNumber = movieNumber
+        super.init()
+    }
+
+    override func doNondrawingWork(
+        logger: mglLogger,
+        view: MTKView,
+        depthStencilState: mglDepthStencilState,
+        colorRenderingState: mglColorRenderingState,
+        renderer: mglRenderer2,
+        deg2metal: inout simd_float4x4,
+        targetPresentationTimestamp: CFTimeInterval?
+    ) -> Bool {
+        movie = colorRenderingState.getMovie(movieNumber: movieNumber)
+        return movie != nil
+    }
+
+    // Writes a status (-1 no such movie, 0 not ready, 1 ready) and, when ready, the color
+    // primaries, transfer function and YCbCr matrix tags as strings and the gamma level.
+    override func writeQueryResults(
+        logger: mglLogger,
+        commandInterface : mglCommandInterface
+    ) -> Bool {
+        guard let movie = self.movie else {
+            _ = commandInterface.writeDouble(data: -1)
+            return true
+        }
+        if !movie.ready {
+            _ = commandInterface.writeDouble(data: 0)
+            return true
+        }
+        _ = commandInterface.writeDouble(data: 1)
+        _ = commandInterface.writeString(data: movie.colorPrimaries)
+        _ = commandInterface.writeString(data: movie.transferFunction)
+        _ = commandInterface.writeString(data: movie.yCbCrMatrix)
+        _ = commandInterface.writeDouble(data: movie.gammaLevel)
+        return true
+    }
+}
+
+//++//++//++//++//++//++//++//++//++//++//++//++//++//++//++//++
 // movie delete command
 //++//++//++//++//++//++//++//++//++//++//++//++//++//++//++//++
 class mglMovieDeleteCommand : mglCommand {
@@ -683,6 +735,20 @@ class mglMovie : NSObject {
     
     // whether the movie is valid or not
     var validMovie: Bool?
+
+    // Color tags of the video track (from its format description), empty if
+    // untagged, e.g. colorPrimaries "ITU_R_709_2" or "P3_D65" and
+    // transferFunction "ITU_R_709_2", "SMPTE_ST_2084_PQ" or "UseGamma" (with
+    // gammaLevel). AVPlayerItemVideoOutput (without AVVideoAllowWideColorKey)
+    // delivers frames converted to Rec.709 primaries whatever the tags say.
+    var colorPrimaries: String = ""
+    var transferFunction: String = ""
+    var yCbCrMatrix: String = ""
+    var gammaLevel: Double = 0
+
+    // Color space of the frame values, set by mglSetSourceColorSpace. nil
+    // (the default) draws frame values unchanged.
+    var colorSpace: mglSourceColorSpace? = nil
     
     //..//..//..//..//..//..//..//..//..//..//..//..//
     // init. This will be called by mglCommandInterface when
@@ -899,6 +965,8 @@ class mglMovie : NSObject {
         renderEncoder.setFragmentSamplerState(samplerState, index: 0)
         renderEncoder.setFragmentBytes(&phase, length: MemoryLayout<Float>.stride, index: 2)
         renderEncoder.setFragmentTexture(currentVideoFrame, index:0)
+        // convert from the movie's source color space, if one is set
+        colorRenderingState.bindColorConversion(renderEncoder: renderEncoder, colorSpace: colorSpace)
         renderEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: vertexCount)
 
         // Nothing for Metal to draw for this command
@@ -981,6 +1049,15 @@ class mglMovie : NSObject {
             self.totalFrames = frames
             logger?.info(component: "mglMovieCommand", details: "Total frames: \(frames)")
             
+            // Color tags
+            if let description = (track.formatDescriptions as? [CMFormatDescription])?.first {
+                colorPrimaries = (CMFormatDescriptionGetExtension(description, extensionKey: kCMFormatDescriptionExtension_ColorPrimaries) as? String) ?? ""
+                transferFunction = (CMFormatDescriptionGetExtension(description, extensionKey: kCMFormatDescriptionExtension_TransferFunction) as? String) ?? ""
+                yCbCrMatrix = (CMFormatDescriptionGetExtension(description, extensionKey: kCMFormatDescriptionExtension_YCbCrMatrix) as? String) ?? ""
+                gammaLevel = (CMFormatDescriptionGetExtension(description, extensionKey: kCMFormatDescriptionExtension_GammaLevel) as? NSNumber)?.doubleValue ?? 0
+            }
+            logger?.info(component: "mglMovieCommand", details: "Color primaries: \(colorPrimaries), transfer function: \(transferFunction), YCbCr matrix: \(yCbCrMatrix), gamma level: \(gammaLevel)")
+
             // Width and height
             let trackSize = track.naturalSize.applying(track.preferredTransform)
             self.width = Int(abs(trackSize.width))

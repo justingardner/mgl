@@ -87,6 +87,8 @@ class mglBltTextureCommand : mglCommand {
         renderEncoder.setFragmentSamplerState(samplerState, index: 0)
         renderEncoder.setFragmentBytes(&phase, length: MemoryLayout<Float>.stride, index: 2)
         renderEncoder.setFragmentTexture(texture, index:0)
+        // convert from the texture's source color space, if it has one
+        colorRenderingState.bindColorConversion(renderEncoder: renderEncoder, colorSpace: colorRenderingState.getTextureColorSpace(textureNumber: textureNumber))
         renderEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: vertexCount)
 
         return true

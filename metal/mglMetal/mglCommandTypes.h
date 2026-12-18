@@ -41,6 +41,9 @@ typedef enum mglCommandCode : uint16_t {
     mglSampleTimestamps = 23,
     mglCreateTextTexture = 24,
     mglSetTextRenderingParameters = 25,
+    mglSetColorManagement = 26,
+    mglSetDisplayColorConversion = 27,
+    mglSetSourceColorSpace = 28,
     mglStartBatch = 100,
     mglProcessBatch = 101,
     mglFinishBatch = 102,
@@ -67,6 +70,7 @@ typedef enum mglCommandCode : uint16_t {
     mglMovieStatus = 1022,
     mglMovieSetDisplayPosition = 1023,
     mglMovieDelete = 1026,
+    mglMovieGetColorInfo = 1027,
     mglSetDesiredFrameRate = 1024,
     mglGetTargetPresentationTimestamp = 1025,
     mglUnknownCommand = UINT16_MAX
@@ -101,6 +105,9 @@ const mglCommandCode mglCommandCodes[] = {
     mglSampleTimestamps,
     mglCreateTextTexture,
     mglSetTextRenderingParameters,
+    mglSetColorManagement,
+    mglSetDisplayColorConversion,
+    mglSetSourceColorSpace,
     mglStartBatch,
     mglProcessBatch,
     mglFinishBatch,
@@ -126,6 +133,7 @@ const mglCommandCode mglCommandCodes[] = {
     mglMovieStatus,
     mglMovieSetDisplayPosition,
     mglMovieDelete,
+    mglMovieGetColorInfo,
     mglSetDesiredFrameRate,
     mglGetTargetPresentationTimestamp
 };
@@ -155,6 +163,9 @@ const char* mglCommandNames[] = {
     "mglSampleTimestamps",
     "mglCreateTextTexture",
     "mglSetTextRenderingParameters",
+    "mglSetColorManagement",
+    "mglSetDisplayColorConversion",
+    "mglSetSourceColorSpace",
     "mglStartBatch",
     "mglProcessBatch",
     "mglFinishBatch",
@@ -180,6 +191,7 @@ const char* mglCommandNames[] = {
     "mglMovieStatus",
     "mglMovieSetDisplayPosition",
     "mglMovieDelete",
+    "mglMovieGetColorInfo",
     "mglSetDesiredFrameRate",
     "mglGetTargetPresentationTimestamp"
 };

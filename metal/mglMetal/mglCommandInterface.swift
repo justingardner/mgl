@@ -142,6 +142,9 @@ class mglCommandInterface {
             case mglGetWindowFrameInDisplay: command = mglGetWindowFrameInDisplayCommand()
             case mglDeleteTexture: command = mglDeleteTextureCommand(commandInterface: self)
             case mglSetViewColorPixelFormat: command = mglSetViewColorPixelFormatCommand(commandInterface: self)
+            case mglSetColorManagement: command = mglSetColorManagementCommand(commandInterface: self)
+            case mglSetDisplayColorConversion: command = mglSetDisplayColorConversionCommand(commandInterface: self)
+            case mglSetSourceColorSpace: command = mglSetSourceColorSpaceCommand(commandInterface: self)
             case mglStartStencilCreation: command = mglStartStencilCreationCommand(commandInterface: self)
             case mglFinishStencilCreation: command = mglFinishStencilCreationCommand()
             case mglInfo: command = mglInfoCommand()
@@ -172,6 +175,7 @@ class mglCommandInterface {
             case mglMovieDrawFrame: command = mglMovieDrawFrameCommand(commandInterface: self, logger: self.logger)
             case mglMovieSetDisplayPosition: command = mglMovieSetDisplayPositionCommand(commandInterface: self, device: device, logger: self.logger)
             case mglMovieDelete: command = mglMovieDeleteCommand(commandInterface: self, logger: self.logger)
+            case mglMovieGetColorInfo: command = mglMovieGetColorInfoCommand(commandInterface: self, logger: self.logger)
 
             case mglSetDesiredFrameRate: command = mglSetDesiredFrameRateCommand(commandInterface: self, logger: self.logger)
             case mglGetTargetPresentationTimestamp: command = mglGetTargetPresentationTimestampCommand(commandInterface: self, logger: self.logger)
@@ -412,6 +416,21 @@ class mglCommandInterface {
         let bytesRead = server.readData(buffer: &data, expectedByteCount: expectedByteCount)
         if (bytesRead != expectedByteCount) {
             logger.error(component: "mglCommandInterface", details: "Expeted to read float \(expectedByteCount) bytes but read \(bytesRead)")
+            return nil
+        }
+        return data
+    }
+
+    //\/\/\/\/\/\/\/\/\/\/\/\/\/\/
+    // readFloats: read count floats
+    //\/\/\/\/\/\/\/\/\/\/\/\/\/\/
+    func readFloats(count: Int) -> [mglFloat]? {
+        if count == 0 { return [] }
+        var data = [mglFloat](repeating: 0, count: count)
+        let expectedByteCount = Int(mglSizeOfFloatArray(mglUInt32(count)))
+        let bytesRead = data.withUnsafeMutableBytes { server.readData(buffer: $0.baseAddress!, expectedByteCount: expectedByteCount) }
+        if (bytesRead != expectedByteCount) {
+            logger.error(component: "mglCommandInterface", details: "Expeted to read \(count) floats \(expectedByteCount) bytes but read \(bytesRead)")
             return nil
         }
         return data

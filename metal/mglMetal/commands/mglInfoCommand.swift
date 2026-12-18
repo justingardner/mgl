@@ -183,6 +183,12 @@ class mglInfoCommand : mglCommand {
             default: _ = commandInterface.writeString(data: "Unknown")
         }
 
+        // colorspace the view's layer is tagged with ("none" when macOS does not color match frames)
+        _ = commandInterface.writeCommand(data: mglSendString)
+        _ = commandInterface.writeString(data: "view.colorSpace")
+        _ = commandInterface.writeCommand(data: mglSendString)
+        _ = commandInterface.writeString(data: (view.colorspace?.name as String?) ?? "none")
+
         _ = commandInterface.writeCommand(data: mglSendString)
         _ = commandInterface.writeString(data: "view.clearColor")
         _ = commandInterface.writeCommand(data: mglSendDoubleArray)

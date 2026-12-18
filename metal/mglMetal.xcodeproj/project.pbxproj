@@ -39,6 +39,7 @@
 		4D5F72AF2B45D93500B4DA29 /* mglSetWindowFrameInDisplayCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D5F72AE2B45D93500B4DA29 /* mglSetWindowFrameInDisplayCommand.swift */; };
 		4D5F72B12B45DAE800B4DA29 /* mglGetWindowFrameInDisplayCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D5F72B02B45DAE800B4DA29 /* mglGetWindowFrameInDisplayCommand.swift */; };
 		4D5F72B32B45DD9B00B4DA29 /* mglSetViewColorPixelFormatCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D5F72B22B45DD9B00B4DA29 /* mglSetViewColorPixelFormatCommand.swift */; };
+		A7C0C0DE2F10000200A1B2C3 /* mglColorManagementCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7C0C0DE2F10000100A1B2C3 /* mglColorManagementCommands.swift */; };
 		4D5F72B52B45E0A500B4DA29 /* mglDisplayCursorCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D5F72B42B45E0A400B4DA29 /* mglDisplayCursorCommand.swift */; };
 		4D5F72B72B45E24F00B4DA29 /* mglSetXformCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D5F72B62B45E24F00B4DA29 /* mglSetXformCommand.swift */; };
 		4D5F72B92B45E4D500B4DA29 /* mglStartStencilCreationCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D5F72B82B45E4D500B4DA29 /* mglStartStencilCreationCommand.swift */; };
@@ -119,6 +120,7 @@
 		4D5F72AE2B45D93500B4DA29 /* mglSetWindowFrameInDisplayCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = mglSetWindowFrameInDisplayCommand.swift; sourceTree = "<group>"; };
 		4D5F72B02B45DAE800B4DA29 /* mglGetWindowFrameInDisplayCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = mglGetWindowFrameInDisplayCommand.swift; sourceTree = "<group>"; };
 		4D5F72B22B45DD9B00B4DA29 /* mglSetViewColorPixelFormatCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = mglSetViewColorPixelFormatCommand.swift; sourceTree = "<group>"; };
+		A7C0C0DE2F10000100A1B2C3 /* mglColorManagementCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = mglColorManagementCommands.swift; sourceTree = "<group>"; };
 		4D5F72B42B45E0A400B4DA29 /* mglDisplayCursorCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = mglDisplayCursorCommand.swift; sourceTree = "<group>"; };
 		4D5F72B62B45E24F00B4DA29 /* mglSetXformCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = mglSetXformCommand.swift; sourceTree = "<group>"; };
 		4D5F72B82B45E4D500B4DA29 /* mglStartStencilCreationCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = mglStartStencilCreationCommand.swift; sourceTree = "<group>"; };
@@ -209,6 +211,7 @@
 				4D5F72AE2B45D93500B4DA29 /* mglSetWindowFrameInDisplayCommand.swift */,
 				4D5F72B02B45DAE800B4DA29 /* mglGetWindowFrameInDisplayCommand.swift */,
 				4D5F72B22B45DD9B00B4DA29 /* mglSetViewColorPixelFormatCommand.swift */,
+				A7C0C0DE2F10000100A1B2C3 /* mglColorManagementCommands.swift */,
 				4D5F72B42B45E0A400B4DA29 /* mglDisplayCursorCommand.swift */,
 				4D5F72B62B45E24F00B4DA29 /* mglSetXformCommand.swift */,
 				4D5F72B82B45E4D500B4DA29 /* mglStartStencilCreationCommand.swift */,
@@ -441,6 +444,7 @@
 			files = (
 				4DA4671F2763CB8E00B65B9F /* mglServer.swift in Sources */,
 				4D5F72B32B45DD9B00B4DA29 /* mglSetViewColorPixelFormatCommand.swift in Sources */,
+				A7C0C0DE2F10000200A1B2C3 /* mglColorManagementCommands.swift in Sources */,
 				D0C96825303D47F50043AB05 /* mglCreateTextTexture.swift in Sources */,
 				4D5782CB2B472AAE0050EF81 /* mglLogger.swift in Sources */,
 				4D8B32812824627800278B6F /* mglDepthStencilConfig.swift in Sources */,

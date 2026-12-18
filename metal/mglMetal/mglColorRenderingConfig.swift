@@ -31,6 +31,38 @@ struct mglTextRenderingParameters {
     var backgroundBlue: Float = 0.0
     var backgroundAlpha: Float = 0.0
 }
+//\/\/\/\/\/\/\/\/\/\/\/\/\/\/
+// Color management types
+//\/\/\/\/\/\/\/\/\/\/\/\/\/\/
+// How macOS treats what we draw. With .system the view's layer is tagged as
+// sRGB (the MTKView default), so macOS (ColorSync) converts every frame from
+// sRGB to the profile of the display the window is on. With .none the layer
+// has no colorspace, so drawn values go to the display unchanged (apart from
+// the gamma table), which is what calibrated displays need.
+enum mglColorManagementMode: UInt32 {
+    case system = 0
+    case none = 1
+}
+
+// The color space that a texture's or movie's values are encoded in, such as
+// sRGB or Rec.709: a matrix from linear source rgb to CIE XYZ, and the source
+// tone curve as ICC parametric curve parameters, curve0 = (g, a, b, c) and
+// curve1 = (d, e, f, unused): linear = (a*v+b)^g + e for v >= d, else c*v + f.
+struct mglSourceColorSpace {
+    var toXYZ: simd_float3x3
+    var curve0: simd_float4
+    var curve1: simd_float4
+}
+
+// Parameters passed to fragment_textures. Must match mglColorConversion in mglShaders.metal.
+struct mglColorConversion {
+    var matrix: simd_float3x3 = matrix_identity_float3x3
+    var curve0: simd_float4 = simd_float4(1, 1, 0, 0)
+    var curve1: simd_float4 = simd_float4(0, 0, 0, 0)
+    var enabled: UInt32 = 0
+    var lutLength: UInt32 = 2
+}
+
 /*
  mglColorRenderingState keeps track the current color rendering state for the app, including:
  - whether we're rendering to screen or to an offscreen texture
@@ -66,7 +98,18 @@ class mglColorRenderingState {
     // can be rendered to the screen
     private var movieSequence = UInt32(1)
     private var movies : [UInt32: mglMovie] = [:]
-    
+
+    // Color management (see mglColorManagementCommands.swift). The mode sets how
+    // macOS treats drawn values. The display conversion (from CIE XYZ to linear
+    // display rgb, then the encode lookup table to drawn values) is used to show
+    // textures and movies whose values are in a source color space.
+    private(set) var colorManagementMode: mglColorManagementMode = .system
+    private var displayFromXYZ = matrix_identity_float3x3
+    private var encodeLUT: MTLTexture!
+    private var encodeLUTLength = UInt32(2)
+    private var displayConversionEnabled = false
+    private var textureColorSpaces: [UInt32: mglSourceColorSpace] = [:]
+
     init(logger: mglLogger, device: MTLDevice, view: MTKView) {
         self.logger = logger
         
@@ -86,6 +129,12 @@ class mglColorRenderingState {
         }
         self.onscreenRenderingConfig = onscreenRenderingConfig
         self.currentColorRenderingConfig = onscreenRenderingConfig
+
+        // An identity encode table, so the texture shader always has one bound.
+        guard let identityLUT = makeEncodeLUT(device: device, values: [0, 0, 0, 1, 1, 1]) else {
+            fatalError("Could not create color conversion lookup table!")
+        }
+        self.encodeLUT = identityLUT
     }
     
     // Collaborate with mglRenderer to set up a render pass.
@@ -155,6 +204,8 @@ class mglColorRenderingState {
     // Select a pixel format for onscreen rendering.
     func setOnscreenColorPixelFormat(view: MTKView, pixelFormat: MTLPixelFormat) -> Bool {
         view.colorPixelFormat = pixelFormat
+        // keep the color management mode with the new pixel format
+        applyColorManagement(view: view)
         
         // Recreate the onscreen color rendering config so that render pipelines will use the new color pixel format.
         guard let device = view.device,
@@ -255,6 +306,7 @@ class mglColorRenderingState {
             return nil
         }
         
+        textureColorSpaces.removeValue(forKey: textureNumber)
         logger.info(component: "mglColorRenderingState", details: "Removed texture number \(textureNumber), remaining numbers are \(String(describing: textures.keys))")
         return texture
     }
@@ -320,6 +372,98 @@ class mglColorRenderingState {
         return true
     }
     
+    //\/\/\/\/\/\/\/\/\/\/\/\/\/\/
+    // Color management
+    //\/\/\/\/\/\/\/\/\/\/\/\/\/\/
+    // Set whether macOS color manages what we draw (see mglColorManagementMode).
+    func setColorManagement(view: MTKView, mode: mglColorManagementMode) -> Bool {
+        colorManagementMode = mode
+        applyColorManagement(view: view)
+        logger.info(component: "mglColorRenderingState", details: "Color management \(mode), view colorspace \(getColorSpaceName(view: view))")
+        return true
+    }
+
+    // Tag the view's layer for the current color management mode.
+    private func applyColorManagement(view: MTKView) {
+        switch colorManagementMode {
+        case .none: view.colorspace = nil
+        case .system: view.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
+        }
+    }
+
+    // Name of the colorspace the view's layer is tagged with, or "none" for no color matching.
+    func getColorSpaceName(view: MTKView) -> String {
+        guard let colorspace = view.colorspace else { return "none" }
+        return (colorspace.name as String?) ?? "unnamed"
+    }
+
+    // Make an encode lookup table texture from interleaved r,g,b values (n entries of 3).
+    private func makeEncodeLUT(device: MTLDevice, values: [Float]) -> MTLTexture? {
+        let n = values.count / 3
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: n, height: 1, mipmapped: false)
+        descriptor.usage = .shaderRead
+        guard let texture = device.makeTexture(descriptor: descriptor) else { return nil }
+        var rgba = [Float](repeating: 1, count: n * 4)
+        for i in 0..<n {
+            rgba[i * 4] = values[i * 3]
+            rgba[i * 4 + 1] = values[i * 3 + 1]
+            rgba[i * 4 + 2] = values[i * 3 + 2]
+        }
+        texture.replace(region: MTLRegionMake2D(0, 0, n, 1), mipmapLevel: 0, withBytes: rgba, bytesPerRow: n * 4 * MemoryLayout<Float>.size)
+        return texture
+    }
+
+    // Set the display side of the conversion of textures and movies: the matrix from CIE XYZ to
+    // linear display rgb and the encode table (interleaved r,g,b of n >= 2 entries from linear
+    // 0 to 1) that gives the value to draw for each linear value. Disabled, textures and movies
+    // are drawn with their values unchanged.
+    func setDisplayColorConversion(device: MTLDevice, enabled: Bool, fromXYZ: simd_float3x3, lut: [Float]) -> Bool {
+        if enabled {
+            guard lut.count >= 6, lut.count % 3 == 0, lut.allSatisfy({ $0.isFinite }) else {
+                logger.error(component: "mglColorRenderingState", details: "Color conversion lookup table needs at least 2 finite r,g,b entries, got \(lut.count) values")
+                return false
+            }
+            guard let texture = makeEncodeLUT(device: device, values: lut) else {
+                logger.error(component: "mglColorRenderingState", details: "Could not create color conversion lookup table")
+                return false
+            }
+            encodeLUT = texture
+            encodeLUTLength = UInt32(lut.count / 3)
+            displayFromXYZ = fromXYZ
+        }
+        displayConversionEnabled = enabled
+        return true
+    }
+
+    // Set (or with nil clear) the source color space of a texture's values.
+    func setTextureColorSpace(textureNumber: UInt32, colorSpace: mglSourceColorSpace?) -> Bool {
+        guard textures[textureNumber] != nil else {
+            logger.error(component: "mglColorRenderingState", details: "Can't set color space of invalid texture number \(textureNumber)")
+            return false
+        }
+        textureColorSpaces[textureNumber] = colorSpace
+        return true
+    }
+
+    func getTextureColorSpace(textureNumber: UInt32) -> mglSourceColorSpace? {
+        return textureColorSpaces[textureNumber]
+    }
+
+    // Bind the color conversion for drawing a texture or movie frame whose values are in
+    // colorSpace (nil for values to draw unchanged) with the texture pipeline.
+    func bindColorConversion(renderEncoder: MTLRenderCommandEncoder, colorSpace: mglSourceColorSpace?) {
+        var conversion = mglColorConversion()
+        if displayConversionEnabled, let colorSpace = colorSpace {
+            conversion.matrix = displayFromXYZ * colorSpace.toXYZ
+            conversion.curve0 = colorSpace.curve0
+            conversion.curve1 = colorSpace.curve1
+            conversion.enabled = 1
+            conversion.lutLength = encodeLUTLength
+        }
+        renderEncoder.setFragmentBytes(&conversion, length: MemoryLayout<mglColorConversion>.stride, index: 3)
+        renderEncoder.setFragmentTexture(encodeLUT, index: 1)
+    }
+
     // Add a new movie to our collection
     func addMovie(movie: mglMovie) -> UInt32 {
         // Consume a movie number from the bookkeeping sequence.
