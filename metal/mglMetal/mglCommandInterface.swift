@@ -145,6 +145,7 @@ class mglCommandInterface {
             case mglSetColorManagement: command = mglSetColorManagementCommand(commandInterface: self)
             case mglSetDisplayColorConversion: command = mglSetDisplayColorConversionCommand(commandInterface: self)
             case mglSetSourceColorSpace: command = mglSetSourceColorSpaceCommand(commandInterface: self)
+            case mglSetDisplayColorTable: command = mglSetDisplayColorTableCommand(commandInterface: self)
             case mglStartStencilCreation: command = mglStartStencilCreationCommand(commandInterface: self)
             case mglFinishStencilCreation: command = mglFinishStencilCreationCommand()
             case mglInfo: command = mglInfoCommand()

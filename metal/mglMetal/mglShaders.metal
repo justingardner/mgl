@@ -220,8 +220,11 @@ struct mglColorConversion {
     float3x3 matrix;     // source linear rgb -> display linear rgb
     float4 curve0;       // source tone curve parameters g, a, b, c
     float4 curve1;       // source tone curve parameters d, e, f (and unused)
+    float4 tableLow;     // cube root of the lowest display linear rgb in the color table (xyz used)
+    float4 tableHigh;    // cube root of the highest display linear rgb in the color table (xyz used)
     uint enabled;        // 0 to draw texture values unchanged
     uint lutLength;      // number of entries in the encode lookup table
+    uint tableSize;      // size n of the n x n x n color table, used instead of the encode table if > 1
 };
 
 // Source tone curve (the ICC parametric curve): linear = (a*v+b)^g + e for v >= d, else c*v + f.
@@ -241,10 +244,34 @@ static float encodeChannel(float x, uint channel, texture2d<float, access::read>
     return mix(lut.read(uint2(i0, 0))[channel], lut.read(uint2(i1, 0))[channel], t);
 }
 
-static float3 convertColor(float3 c, constant mglColorConversion &cc, texture2d<float, access::read> lut) {
+// Look up linear display rgb (0-1) in the n x n x n color table, interpolating trilinearly. The
+// table is indexed by the cube root of each linear value (spreading out the dark colors, which
+// linear light crowds together) and holds the values to draw, so it can account for anything
+// the display does, such as primaries whose color changes with level.
+// Color table lookup: grid point i of each channel is at linear (low + i/(n-1) * (high - low))^3,
+// with low and high the (signed) cube roots of the table's range, which can extend a little
+// beyond 0..1 to cover colors the display can show at levels where its primaries differ.
+// Trilinear interpolation between the 8 surrounding grid points.
+static float3 lookupColorTable(float3 x, constant mglColorConversion &cc, texture3d<float, access::read> table) {
+    uint n = cc.tableSize;
+    float3 root = sign(x) * pow(abs(x), 1.0 / 3.0);
+    float3 position = clamp((root - cc.tableLow.xyz) / (cc.tableHigh.xyz - cc.tableLow.xyz), 0.0, 1.0) * float(n - 1);
+    uint3 i0 = min(uint3(position), uint3(n - 1));
+    uint3 i1 = min(i0 + 1, uint3(n - 1));
+    float3 t = position - float3(i0);
+    float3 c00 = mix(table.read(uint3(i0.x, i0.y, i0.z)).rgb, table.read(uint3(i1.x, i0.y, i0.z)).rgb, t.x);
+    float3 c10 = mix(table.read(uint3(i0.x, i1.y, i0.z)).rgb, table.read(uint3(i1.x, i1.y, i0.z)).rgb, t.x);
+    float3 c01 = mix(table.read(uint3(i0.x, i0.y, i1.z)).rgb, table.read(uint3(i1.x, i0.y, i1.z)).rgb, t.x);
+    float3 c11 = mix(table.read(uint3(i0.x, i1.y, i1.z)).rgb, table.read(uint3(i1.x, i1.y, i1.z)).rgb, t.x);
+    return mix(mix(c00, c10, t.y), mix(c01, c11, t.y), t.z);
+}
+
+static float3 convertColor(float3 c, constant mglColorConversion &cc, texture2d<float, access::read> lut, texture3d<float, access::read> table) {
     if (cc.enabled == 0) return c;
     float3 linearSource = float3(decodeChannel(c[0], cc), decodeChannel(c[1], cc), decodeChannel(c[2], cc));
-    float3 linearDisplay = clamp(cc.matrix * linearSource, 0.0, 1.0);
+    float3 linearDisplay = cc.matrix * linearSource;
+    if (cc.tableSize > 1) return lookupColorTable(linearDisplay, cc, table);
+    linearDisplay = clamp(linearDisplay, 0.0, 1.0);
     return float3(encodeChannel(linearDisplay[0], 0, lut, cc.lutLength),
                   encodeChannel(linearDisplay[1], 1, lut, cc.lutLength),
                   encodeChannel(linearDisplay[2], 2, lut, cc.lutLength));
@@ -255,10 +282,11 @@ fragment float4 fragment_textures(VertexTextureOut in [[stage_in]],
                                   sampler mySampler [[sampler(0)]] ,
                                   constant float &phase [[buffer(2)]],
                                   constant mglColorConversion &colorConversion [[buffer(3)]],
-                                  texture2d<float, access::read> encodeLUT [[texture(1)]]) {
+                                  texture2d<float, access::read> encodeLUT [[texture(1)]],
+                                  texture3d<float, access::read> colorTable [[texture(2)]]) {
     float4 c = myTexture.sample(mySampler, in.texCoords+phase);
     float4 calpha = myTexture.sample(mySampler, in.texCoords);
-    float3 rgb = convertColor(float3(c[0], c[1], c[2]), colorConversion, encodeLUT);
+    float3 rgb = convertColor(float3(c[0], c[1], c[2]), colorConversion, encodeLUT, colorTable);
     return(float4(rgb, calpha[3]));
 }
 

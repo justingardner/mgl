@@ -104,6 +104,61 @@ class mglSetDisplayColorConversionCommand : mglCommand {
 }
 
 //\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/
+// mglSetDisplayColorTable
+//\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/
+// Sets an n x n x n table from linear display rgb (after the matrix of
+// mglSetDisplayColorConversion) to the values to draw, used instead of the
+// encode table. Unlike the per-channel encode table, it can account for a
+// display whose primaries change color with level. Reads:
+//   uint32 n: table size (2-129), or 0 to stop using a table (then nothing else)
+//   3 floats: lowest linear r, g, b of the table (0 or a little below)
+//   3 floats: highest linear r, g, b of the table (1 or a little above)
+//   3*n^3 floats: interleaved r,g,b values to draw for each grid point, with
+//     red fastest, then green, then blue. The table is indexed by the signed
+//     cube root: grid point i of a channel is at linear value
+//     (cbrt(low) + i/(n-1) * (cbrt(high) - cbrt(low)))^3.
+class mglSetDisplayColorTableCommand : mglCommand {
+    private let size: Int
+    private let low: [Float]
+    private let high: [Float]
+    private let values: [Float]
+
+    init?(commandInterface: mglCommandInterface) {
+        guard let n = commandInterface.readUInt32(), n <= 129 else { return nil }
+        if n == 0 {
+            self.size = 0
+            self.low = [0, 0, 0]
+            self.high = [1, 1, 1]
+            self.values = []
+        } else {
+            guard let low = commandInterface.readFloats(count: 3),
+                  let high = commandInterface.readFloats(count: 3),
+                  let values = commandInterface.readFloats(count: Int(n) * Int(n) * Int(n) * 3) else {
+                return nil
+            }
+            self.size = Int(n)
+            self.low = low
+            self.high = high
+            self.values = values
+        }
+        super.init()
+    }
+
+    override func doNondrawingWork(
+        logger: mglLogger,
+        view: MTKView,
+        depthStencilState: mglDepthStencilState,
+        colorRenderingState: mglColorRenderingState,
+        renderer: mglRenderer2,
+        deg2metal: inout simd_float4x4,
+        targetPresentationTimestamp: CFTimeInterval?
+    ) -> Bool {
+        guard let device = view.device else { return false }
+        return colorRenderingState.setDisplayColorTable(device: device, size: size, low: low, high: high, values: values)
+    }
+}
+
+//\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/
 // mglSetSourceColorSpace
 //\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/\/
 // Sets the color space that a texture's or movie's values are encoded in.

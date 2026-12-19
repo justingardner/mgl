@@ -59,8 +59,11 @@ struct mglColorConversion {
     var matrix: simd_float3x3 = matrix_identity_float3x3
     var curve0: simd_float4 = simd_float4(1, 1, 0, 0)
     var curve1: simd_float4 = simd_float4(0, 0, 0, 0)
+    var tableLow: simd_float4 = simd_float4(0, 0, 0, 0)
+    var tableHigh: simd_float4 = simd_float4(1, 1, 1, 0)
     var enabled: UInt32 = 0
     var lutLength: UInt32 = 2
+    var tableSize: UInt32 = 0
 }
 
 /*
@@ -107,6 +110,11 @@ class mglColorRenderingState {
     private var displayFromXYZ = matrix_identity_float3x3
     private var encodeLUT: MTLTexture!
     private var encodeLUTLength = UInt32(2)
+    // n x n x n color table from linear display rgb to the values to draw (see mglSetDisplayColorTable)
+    private var colorTable: MTLTexture!
+    private var colorTableSize = UInt32(0)
+    private var colorTableLow = simd_float4(0, 0, 0, 0)
+    private var colorTableHigh = simd_float4(1, 1, 1, 0)
     private var displayConversionEnabled = false
     private var textureColorSpaces: [UInt32: mglSourceColorSpace] = [:]
 
@@ -135,6 +143,12 @@ class mglColorRenderingState {
             fatalError("Could not create color conversion lookup table!")
         }
         self.encodeLUT = identityLUT
+
+        // An unused 1 x 1 x 1 color table, so the texture shader always has one bound.
+        guard let emptyTable = makeColorTable(device: device, size: 1, values: [0, 0, 0]) else {
+            fatalError("Could not create color table!")
+        }
+        self.colorTable = emptyTable
     }
     
     // Collaborate with mglRenderer to set up a render pass.
@@ -435,6 +449,58 @@ class mglColorRenderingState {
         return true
     }
 
+    private func makeColorTable(device: MTLDevice, size n: Int, values: [Float]) -> MTLTexture? {
+        let descriptor = MTLTextureDescriptor()
+        descriptor.textureType = .type3D
+        descriptor.pixelFormat = .rgba32Float
+        descriptor.width = n
+        descriptor.height = n
+        descriptor.depth = n
+        descriptor.usage = .shaderRead
+        guard let texture = device.makeTexture(descriptor: descriptor) else { return nil }
+        let count = n * n * n
+        var rgba = [Float](repeating: 1, count: count * 4)
+        for i in 0..<count {
+            rgba[i * 4] = values[i * 3]
+            rgba[i * 4 + 1] = values[i * 3 + 1]
+            rgba[i * 4 + 2] = values[i * 3 + 2]
+        }
+        let bytesPerRow = n * 4 * MemoryLayout<Float>.size
+        texture.replace(region: MTLRegionMake3D(0, 0, 0, n, n, n), mipmapLevel: 0, slice: 0, withBytes: rgba, bytesPerRow: bytesPerRow, bytesPerImage: bytesPerRow * n)
+        return texture
+    }
+
+    // Set the n x n x n color table that gives the values to draw for linear display rgb, used
+    // instead of the encode table of setDisplayColorConversion. values are interleaved r,g,b for
+    // grid points ordered with red fastest, then green, then blue; grid point i of each channel is
+    // at linear value (cbrt(low) + i/(n-1) * (cbrt(high) - cbrt(low)))^3, with low <= 0 and high >= 1
+    // the table's range of linear r, g, b. size 0 stops using a table.
+    func setDisplayColorTable(device: MTLDevice, size: Int, low: [Float], high: [Float], values: [Float]) -> Bool {
+        if size == 0 {
+            colorTableSize = 0
+            return true
+        }
+        guard size >= 2, size <= 129, values.count == size * size * size * 3, values.allSatisfy({ $0.isFinite }) else {
+            logger.error(component: "mglColorRenderingState", details: "Color table needs size 2-129 and size^3 finite r,g,b entries, got size \(size) and \(values.count) values")
+            return false
+        }
+        guard low.count == 3, high.count == 3, (0..<3).allSatisfy({ low[$0].isFinite && high[$0].isFinite && low[$0] <= 0 && high[$0] >= 1 }) else {
+            logger.error(component: "mglColorRenderingState", details: "Color table range needs low <= 0 and high >= 1 for each channel, got \(low) and \(high)")
+            return false
+        }
+        guard let texture = makeColorTable(device: device, size: size, values: values) else {
+            logger.error(component: "mglColorRenderingState", details: "Could not create color table")
+            return false
+        }
+        colorTable = texture
+        colorTableSize = UInt32(size)
+        // the shader indexes the table by the signed cube root
+        let root = { (x: Float) -> Float in x < 0 ? -pow(-x, 1 / 3) : pow(x, 1 / 3) }
+        colorTableLow = simd_float4(root(low[0]), root(low[1]), root(low[2]), 0)
+        colorTableHigh = simd_float4(root(high[0]), root(high[1]), root(high[2]), 0)
+        return true
+    }
+
     // Set (or with nil clear) the source color space of a texture's values.
     func setTextureColorSpace(textureNumber: UInt32, colorSpace: mglSourceColorSpace?) -> Bool {
         guard textures[textureNumber] != nil else {
@@ -459,9 +525,13 @@ class mglColorRenderingState {
             conversion.curve1 = colorSpace.curve1
             conversion.enabled = 1
             conversion.lutLength = encodeLUTLength
+            conversion.tableSize = colorTableSize
+            conversion.tableLow = colorTableLow
+            conversion.tableHigh = colorTableHigh
         }
         renderEncoder.setFragmentBytes(&conversion, length: MemoryLayout<mglColorConversion>.stride, index: 3)
         renderEncoder.setFragmentTexture(encodeLUT, index: 1)
+        renderEncoder.setFragmentTexture(colorTable, index: 2)
     }
 
     // Add a new movie to our collection
