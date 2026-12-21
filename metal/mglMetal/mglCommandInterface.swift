@@ -140,6 +140,7 @@ class mglCommandInterface {
             case mglSetRenderTarget: command = mglSetRenderTargetCommand(commandInterface: self)
             case mglSetWindowFrameInDisplay: command = mglSetWindowFrameInDisplayCommand(commandInterface: self)
             case mglGetWindowFrameInDisplay: command = mglGetWindowFrameInDisplayCommand()
+            case mglSetWindowLevel: command = mglSetWindowLevelCommand(commandInterface: self)
             case mglDeleteTexture: command = mglDeleteTextureCommand(commandInterface: self)
             case mglSetViewColorPixelFormat: command = mglSetViewColorPixelFormatCommand(commandInterface: self)
             case mglSetColorManagement: command = mglSetColorManagementCommand(commandInterface: self)

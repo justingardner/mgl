@@ -30,6 +30,8 @@ class mglWindowedCommand : mglCommand {
         if !window.styleMask.contains(.fullScreen) {
             logger.info(component: "mglWindowedCommand", details: "App is already windowed, skipping windowed command.")
         } else {
+            // a shielded window goes to the normal level for the transition (see mglFullscreenCommand)
+            if mglSetWindowLevelCommand.shielded { window.level = .normal }
             window.toggleFullScreen(nil)
         }
         return true
