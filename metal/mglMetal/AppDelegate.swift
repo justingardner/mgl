@@ -13,6 +13,12 @@
 //\/\/\/\/\/\/\/\/\/\/\/\/\/\/
 import Cocoa
 
+// Launched with -mglHidden: the window is invisible and the app stays in the background,
+// for offscreen work such as reconstructing a recorded stimulus or grabbing frames.
+// The renderer then runs on a timer rather than the display, so a hidden app does not
+// show stimuli with display timing.
+let mglLaunchedHidden = CommandLine.arguments.contains("-mglHidden")
+
 //\/\/\/\/\/\/\/\/\/\/\/\/\/\/
 // Main Application
 //\/\/\/\/\/\/\/\/\/\/\/\/\/\/
@@ -24,6 +30,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     let preventAppNap = ProcessInfo.processInfo.beginActivity(
         options: .userInitiated,
         reason: "Responding to incoming commands")
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // A hidden app has no Dock icon or menu bar and does not take focus.
+        if mglLaunchedHidden { NSApp.setActivationPolicy(.accessory) }
+    }
 
     func applicationDidFinishLaunching(_ aNotification: Notification) {
         // Insert code here to initialize your application

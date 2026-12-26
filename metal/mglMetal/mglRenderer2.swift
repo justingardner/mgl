@@ -36,6 +36,8 @@ class mglRenderer2: NSObject {
     // it will compile and work on older systems, and we provide a way
     // to get it cast as a CAMetalDisplayLInk on 14.0+ systems
     private var displayLink: AnyObject?
+    // Drives drawing when the app was launched hidden (see mglLaunchedHidden)
+    private var hiddenDrawTimer: Timer?
     @available(macOS 14.0, *)
     var metalDisplayLink: CAMetalDisplayLink? {
         return displayLink as? CAMetalDisplayLink
@@ -144,7 +146,19 @@ class mglRenderer2: NSObject {
 
         // for 14.0, we are good to use a CAMetalDisplayLInk instead of MTKView
         // for controlling timing of when our rendeer is called.
-        if #available(macOS 14.0, *), let metalLayer = metalView.layer as? CAMetalLayer {
+        if mglLaunchedHidden {
+            // A hidden window may be throttled by macOS, so draw on a timer instead of the
+            // display: each tick calls the view's draw(), which calls render(). Commands are
+            // read in render(), so this keeps them flowing at well above the display rate.
+            logger.info(component: "mglRenderer2", details: "Using a timer to draw, because the app was launched hidden")
+            metalView.isPaused = true
+            metalView.enableSetNeedsDisplay = false
+            metalView.delegate = self
+            let timer = Timer(timeInterval: 0.001, repeats: true) { [weak metalView] _ in metalView?.draw() }
+            RunLoop.main.add(timer, forMode: .common)
+            self.hiddenDrawTimer = timer
+        }
+        else if #available(macOS 14.0, *), let metalLayer = metalView.layer as? CAMetalLayer {
             
             logger.info(component: "mglRenderer2", details: "Using CAMetalDisplayLink delegate")
 

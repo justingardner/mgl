@@ -67,14 +67,32 @@ class ViewController: NSViewController {
         setUpRenderer(view: metalView, commandInterface: commandInterface)
         
         // These lines should enable the view to run at high frame rates
+        // (a hidden app's renderer draws on its own timer, so its view stays paused)
         metalView.preferredFramesPerSecond = 120 
         metalView.enableSetNeedsDisplay = false
-        metalView.isPaused = false
+        metalView.isPaused = mglLaunchedHidden
 
     }
 
     //\/\/\/\/\/\/\/\/\/\/\/\/\/\/
-    // viewDidLoad
+    // viewWillAppear
+    //\/\/\/\/\/\/\/\/\/\/\/\/\/\/
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        // A hidden app's window stays ordered in, so drawing works, but is fully
+        // transparent, lets clicks through, and is left out of window cycling.
+        if mglLaunchedHidden, let window = self.view.window {
+            window.alphaValue = 0
+            window.ignoresMouseEvents = true
+            window.hasShadow = false
+            window.isExcludedFromWindowsMenu = true
+            window.collectionBehavior.formUnion([.transient, .ignoresCycle])
+            logger.info(component: "ViewController", details: "Launched hidden: the window is invisible and the renderer runs on a timer.")
+        }
+    }
+
+    //\/\/\/\/\/\/\/\/\/\/\/\/\/\/
+    // viewDidAppear
     //\/\/\/\/\/\/\/\/\/\/\/\/\/\/
     override func viewDidAppear() {
         super.viewDidAppear()
