@@ -61,7 +61,14 @@ class mglRenderer2: NSObject {
     // Keep track of one frame in-flight at a time.
     private var flushInFlight: mglCommand? = nil
     private var flushInFlightSemaphore = DispatchSemaphore(value: 0)
-    private var lastPresentedTime: CFTimeInterval = 0.0
+
+    // Number of the last presented frame ended by a flush (frame numbers start at 1).
+    private var frameCount: UInt32 = 0
+
+    // The last CPU/GPU clock sample, for converting detailed GPU stage times to seconds.
+    // Written from command buffer completion handlers, so access is locked.
+    private let gpuClockLock = NSLock()
+    private var gpuClockSample: (cpu: Double, gpu: Double)? = nil
 
     // Keep track of depth and stencil state, like creating vs applying a stencil, and which stencil.
     private let depthStencilState: mglDepthStencilState
@@ -243,6 +250,11 @@ extension mglRenderer2: MTKViewDelegate {
             flushInFlight = nil
         }
 
+        // Keep the frame period current, for limiting how long a batch finish waits.
+        if let framesPerSecond = view.window?.screen?.maximumFramesPerSecond, framesPerSecond > 0 {
+            commandInterface.framePeriod = 1.0 / Double(framesPerSecond)
+        }
+
         // Let the command interface read new commands from the client, if any.
         // This will wait up to a new milliseconds before timing out.
         // Waiting a little is good here: it gives the client a chance to compute and send the next command.
@@ -250,6 +262,9 @@ extension mglRenderer2: MTKViewDelegate {
         // so we'd drop this frame and wait all the way until the next frame before reading the next command.
         // However, we dont' want to wait forever, so this won't block indefinitely.
         commandInterface.readAny(device: device)
+
+        // A batch finish waits for its frames' measured presentation times: report it once they are in.
+        _ = commandInterface.serviceFinishBatch()
         
         // Get the next command to be processed from the command interface, if any.
         // If we don't get one this time, that's fine, we'll check again on the next frame.
@@ -551,7 +566,7 @@ extension mglRenderer2: MTKViewDelegate {
         
         // Set up this command as the flush command in-flight.
         // We'll report this to the client at the start of the next frame's render() call.
-        setUpFlushInFlight(drawable: drawable, commandBuffer: commandBuffer, command: command)
+        setUpFlushInFlight(drawable: drawable, commandBuffer: commandBuffer, command: command, targetPresentationTimestamp: targetPresentationTimestamp)
         
         // Present this frame.
         colorRenderingState.finishDrawing(commandBuffer: commandBuffer, drawable: drawable)
@@ -566,28 +581,30 @@ extension mglRenderer2: MTKViewDelegate {
         // Don't start the next command until the previous frame is done processing.
         // We don't expect this wait to be long, if at all.
         flushInFlightSemaphore.wait()
-        if #available(macOS 10.15.4, *) {
-            // The previous drawable.addPresentedHandler() should have filled presented time for the drawable.
-            flushInFlight?.results.drawablePresented = lastPresentedTime
-        } else {
-            // Make a best effort to record a presented time for the previous flush -- now.
-            flushInFlight?.results.drawablePresented = secs.get()
-        }
     }
     
     // Set up a flush command as being in-flight, which means:
     // The client may be blocked, waiting for this command to be complete.
-    // We won't report it as complete until we think the the drawable has been presented.
-    // We'll report this to the client at the start of the next frame's render() call.
-    private func setUpFlushInFlight(drawable: MTLDrawable?, commandBuffer: MTLCommandBuffer, command: mglCommand) {
-        if #available(macOS 10.15.4, *) {
-            // If supported, let the system tell us when drawables / frames are presented.
-            drawable?.addPresentedHandler({ [weak self] drawable in
-                guard let strongSelf = self else {
-                    return
+    // We report it as complete once the GPU has finished the frame, at the start of the next
+    // frame's render() call. The frame is usually not on screen yet then, so the reply carries
+    // the frame's number and the time the system intends to show it (presentationTarget, from
+    // CAMetalDisplayLink, 0 without it). The time it was actually shown arrives with a later
+    // reply, from this drawable's own presented handler (see mglPresentationLedger).
+    private func setUpFlushInFlight(drawable: MTLDrawable?, commandBuffer: MTLCommandBuffer, command: mglCommand, targetPresentationTimestamp: CFTimeInterval?) {
+        if let drawable = drawable {
+            frameCount &+= 1
+            if frameCount == 0 { frameCount = 1 }
+            let frameNumber = frameCount
+            command.results.frameNumber = frameNumber
+            command.results.presentationTarget = targetPresentationTimestamp ?? 0.0
+            if #available(macOS 10.15.4, *) {
+                // presentedTime is on the same host clock as mglSecs, and 0 when macOS did not show the drawable.
+                let presentations = commandInterface.presentations
+                presentations.expect(frameNumber: frameNumber, now: secs.get())
+                drawable.addPresentedHandler { drawable in
+                    presentations.record(frameNumber: frameNumber, time: drawable.presentedTime)
                 }
-                strongSelf.lastPresentedTime = drawable.presentedTime
-            })
+            }
         }
         
         // Setting flushInFlight will make us wait for completion at the start of the next frame's render() call.
@@ -614,7 +631,8 @@ extension mglRenderer2: MTKViewDelegate {
             guard let sampleAttachment = renderPassDescriptor.sampleBufferAttachments[0] else {
                 return
             }
-            sampleAttachment.sampleBuffer = gpuTimestampBuffer
+            // Sample GPU stage times only for detailed results (profiling).
+            sampleAttachment.sampleBuffer = commandInterface.resultsDetail ? gpuTimestampBuffer : nil
             sampleAttachment.startOfVertexSampleIndex = 0
             sampleAttachment.endOfVertexSampleIndex = 1
             sampleAttachment.startOfFragmentSampleIndex = 2
@@ -627,7 +645,8 @@ extension mglRenderer2: MTKViewDelegate {
      This only seems to be available on macOS 11.0 and later (Big Sur 2020).
      */
     private func resolveRenderPassGpuTimestamps(commandBuffer: MTLCommandBuffer, command: mglCommand) {
-        guard let gpuTimestampBuffer = self.gpuTimestampBuffer,
+        guard commandInterface.resultsDetail,
+              let gpuTimestampBuffer = self.gpuTimestampBuffer,
               let cpuTimestampBuffer = self.cpuTimestampBuffer else {
             return
         }
@@ -644,32 +663,57 @@ extension mglRenderer2: MTKViewDelegate {
             
             // The GPU timestamps will be recorded and blited later, while the render pass is executing.
             // This callback will run afterwards, when we expect the data to be available.
-            commandBuffer.addCompletedHandler { [cpuTimestampBuffer, command] commandBuffer in
-                // Copy each timestamp sample into the given command's timing results.
-                // This uses the sample buffer array indexes we specified above in setUpRenderPassGpuTimestamps().
+            commandBuffer.addCompletedHandler { [weak self, cpuTimestampBuffer, command] commandBuffer in
+                // Copy each timestamp sample into the given command's timing results, converted to
+                // seconds on the mglSecs clock. This uses the sample buffer array indexes we
+                // specified above in setUpRenderPassGpuTimestamps().
+                guard let strongSelf = self else { return }
                 let elementSize = MemoryLayout<MTLCounterResultTimestamp>.size
-                
-                // sampleAttachment.startOfVertexSampleIndex = 0
-                var vertexStart = MTLCounterResultTimestamp(timestamp: 0)
-                memcpy(&vertexStart, cpuTimestampBuffer.contents(), elementSize)
-                command.results.vertexStart = Double(vertexStart.timestamp)
-                
-                // sampleAttachment.endOfVertexSampleIndex = 1
-                var vertexEnd = MTLCounterResultTimestamp(timestamp: 0)
-                memcpy(&vertexEnd, cpuTimestampBuffer.contents().advanced(by: elementSize), elementSize)
-                command.results.vertexEnd = Double(vertexEnd.timestamp)
-                
-                // sampleAttachment.startOfFragmentSampleIndex = 2
-                var fragmentStart = MTLCounterResultTimestamp(timestamp: 0)
-                memcpy(&fragmentStart, cpuTimestampBuffer.contents().advanced(by: 2 * elementSize), elementSize)
-                command.results.fragmentStart = Double(fragmentStart.timestamp)
-                
-                // sampleAttachment.endOfFragmentSampleIndex = 3
-                var fragmentEnd = MTLCounterResultTimestamp(timestamp: 0)
-                memcpy(&fragmentEnd, cpuTimestampBuffer.contents().advanced(by: 3 * elementSize), elementSize)
-                command.results.fragmentEnd = Double(fragmentEnd.timestamp)
+                var samples = [MTLCounterResultTimestamp](repeating: MTLCounterResultTimestamp(timestamp: 0), count: 4)
+                memcpy(&samples, cpuTimestampBuffer.contents(), 4 * elementSize)
+                let seconds = strongSelf.gpuTimesToSeconds(samples.map { Double($0.timestamp) })
+                command.results.vertexStart = seconds[0]
+                command.results.vertexEnd = seconds[1]
+                command.results.fragmentStart = seconds[2]
+                command.results.fragmentEnd = seconds[3]
             }
         }
+    }
+}
+
+// ================================================================
+// Converting GPU stage times to seconds
+// ================================================================
+extension mglRenderer2 {
+    // ================================================================
+    // Start GPU time conversion afresh from a new CPU/GPU clock sample (when detailed results start).
+    func resetGpuClockSample() {
+        let sample = sampleGpuClock()
+        gpuClockLock.lock(); defer { gpuClockLock.unlock() }
+        gpuClockSample = sample
+    }
+
+    // ================================================================
+    // One CPU/GPU clock sample from the same moment, CPU in seconds (mglSecs clock), GPU in its own units.
+    private func sampleGpuClock() -> (cpu: Double, gpu: Double)? {
+        guard #available(macOS 11.0, *) else { return nil }
+        let (cpu, gpu) = device.sampleTimestamps()
+        return (Double(cpu) * 1e-9, Double(gpu))
+    }
+
+    // ================================================================
+    // Convert GPU times from a finished frame to seconds, interpolating between the clock sample
+    // taken when the previous frame finished and one taken now (as in Apple's "Converting GPU
+    // timestamps into CPU time"). Times of 0 mean no data and stay 0.
+    func gpuTimesToSeconds(_ gpuTimes: [Double]) -> [Double] {
+        guard let now = sampleGpuClock() else { return gpuTimes.map { _ in 0.0 } }
+        gpuClockLock.lock()
+        let before = gpuClockSample
+        gpuClockSample = now
+        gpuClockLock.unlock()
+        guard let before = before, now.gpu > before.gpu else { return gpuTimes.map { _ in 0.0 } }
+        let scale = (now.cpu - before.cpu) / (now.gpu - before.gpu)
+        return gpuTimes.map { $0 == 0 ? 0.0 : before.cpu + ($0 - before.gpu) * scale }
     }
 }
 

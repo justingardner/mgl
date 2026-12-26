@@ -54,3 +54,50 @@ class mglSampleTimestampsCommand : mglCommand {
         return true
     }
 }
+
+// ================================================================
+// mglGetProtocolVersionCommand: report the command results format version (mglProtocolVersion),
+// so clients can stop with a clear message when they and this app disagree on the format.
+// ================================================================
+class mglGetProtocolVersionCommand : mglCommand {
+    override func writeQueryResults(
+        logger: mglLogger,
+        commandInterface : mglCommandInterface
+    ) -> Bool {
+        _ = commandInterface.writeUInt32(data: mglUInt32(mglProtocolVersion))
+        return true
+    }
+}
+
+// ================================================================
+// mglSetResultsDetailCommand: turn detailed command results on (1) or off (0).
+// Detailed results add drawableAcquired and the GPU pipeline stage times (in seconds) to every
+// reply, starting with this command's own reply. Collecting the GPU times costs a timestamp
+// readback each frame, so they are off by default and meant for profiling.
+// ================================================================
+class mglSetResultsDetailCommand : mglCommand {
+    private let commandInterface: mglCommandInterface
+    private let detail: Bool
+
+    init?(commandInterface: mglCommandInterface) {
+        guard let level = commandInterface.readUInt32() else { return nil }
+        self.commandInterface = commandInterface
+        self.detail = level > 0
+        super.init()
+    }
+
+    override func doNondrawingWork(
+        logger: mglLogger,
+        view: MTKView,
+        depthStencilState: mglDepthStencilState,
+        colorRenderingState: mglColorRenderingState,
+        renderer: mglRenderer2,
+        deg2metal: inout simd_float4x4,
+        targetPresentationTimestamp: CFTimeInterval?
+    ) -> Bool {
+        commandInterface.resultsDetail = detail
+        renderer.resetGpuClockSample()
+        logger.info(component: "mglSetResultsDetailCommand", details: "Detailed command results \(detail ? "on" : "off").")
+        return true
+    }
+}

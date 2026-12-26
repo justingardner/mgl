@@ -5,7 +5,7 @@
           by: Christopher Broussard
         date: 04/03/06
    copyright: (c) 2006 Justin Gardner, Jonas Larsson (GPL see mgl/COPYING)
-     purpose: Moves the current AGL window.
+     purpose: Moves the current mgl window.
 
 $Id$
 =========================================================================
@@ -44,20 +44,8 @@ void mexFunction(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[])
 //-----------------------------------------------------------------------------------///
 #else//__cocoa__
 
-  Rect bounds;
-  unsigned int r;
-  WindowRef winRef;
-
-  r = (unsigned int)mglGetGlobalDouble("aglWindowPointer");
-  winRef = (WindowRef)r;
-
-  if (IsValidWindowPtr(winRef)) {
-    MoveWindowStructure(winRef, (short)left, (short)top);
-    SelectWindow(winRef);
-  }
-  else {
-    mexPrintf("(mglPrivateMoveWindow) error: invalid window pointer");
-  }
+  // carbon windows were AGL windows, which macOS no longer supports
+  mexPrintf("(mglPrivateMoveWindow) Moving windows needs the cocoa build\n");
 #endif//__cocoa__
 #endif//__APPLE__
 //-----------------------------------------------------------------------------------///

@@ -82,15 +82,23 @@ class mglMetalTests: XCTestCase {
         processedAtLeast: Double = 0.0,
         timestampAtLeast: Double = 0.0
     ) {
+        // Generic results of one command (mglProtocolVersion 2, without detailed results).
         assertCommandCodeReply(expected: commandCode)
         assertUInt32Reply(expected: status)
         assertTimestampReply(atLeast: processedAtLeast)
-        assertTimestampReply(atLeast: timestampAtLeast)
-        assertTimestampReply(atLeast: timestampAtLeast)
-        assertTimestampReply(atLeast: timestampAtLeast)
-        assertTimestampReply(atLeast: timestampAtLeast)
-        assertTimestampReply(atLeast: timestampAtLeast)
-        assertTimestampReply(atLeast: timestampAtLeast)
+        _ = readUInt32Reply() // frameNumber
+        assertTimestampReply(atLeast: 0.0) // presentationTarget, 0 when unknown
+        // Measured presentation times that arrived since the last reply.
+        let measuredCount = readUInt32Reply()
+        for _ in 0 ..< measuredCount { _ = readUInt32Reply() }
+        for _ in 0 ..< measuredCount { assertTimestampReply(atLeast: 0.0) }
+    }
+
+    func readUInt32Reply() -> UInt32 {
+        var value = UInt32(0)
+        let bytesRead = client.readData(buffer: &value, expectedByteCount: 4)
+        XCTAssertEqual(bytesRead, 4)
+        return value
     }
 
     func assertCommandCodeReply(expected: mglCommandCode) {
@@ -174,12 +182,8 @@ class mglMetalTests: XCTestCase {
         XCTAssertTrue(command.results.success)
         XCTAssertGreaterThanOrEqual(command.results.ackTime, timestampAtLeast)
         XCTAssertGreaterThanOrEqual(command.results.processedTime, timestampAtLeast)
-        XCTAssertGreaterThanOrEqual(command.results.vertexStart, timestampAtLeast)
-        XCTAssertGreaterThanOrEqual(command.results.vertexEnd, timestampAtLeast)
-        XCTAssertGreaterThanOrEqual(command.results.fragmentStart, timestampAtLeast)
-        XCTAssertGreaterThanOrEqual(command.results.fragmentEnd, timestampAtLeast)
         XCTAssertGreaterThanOrEqual(command.results.drawableAcquired, timestampAtLeast)
-        XCTAssertGreaterThanOrEqual(command.results.drawablePresented, timestampAtLeast)
+        XCTAssertGreaterThanOrEqual(command.results.presentationTarget, 0.0)
     }
 
     private struct RGBAFloat32Pixel : Equatable {

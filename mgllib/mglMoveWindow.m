@@ -4,7 +4,7 @@
 %      usage: mglMoveWindow(leftPos, topPos, socketInfo)
 %         by: Christopher Broussard
 %       date: 10/23/07
-%    purpose: Moves the current AGL window with the left edge of the window
+%    purpose: Moves the current window with the left edge of the window
 %	      at 'leftPos', the top edge at 'topPos'.
 %
 %            % move the primary window

@@ -15,6 +15,11 @@
 // Source of truth for supported commands and their numeric codes.
 // Communication code should use these enum symbols, not the numeric values themselves.
 // Matlab and mglMetal should share this header so that they agree on the commands.
+
+// Version of the command results format (see mglCommandInterface writeResults). Clients ask
+// for it with mglGetProtocolVersion when they connect and stop if it differs from theirs.
+// Version 2: slim results with frame numbers, target and measured presentation times.
+#define mglProtocolVersion 2
 typedef enum mglCommandCode : uint16_t {
     mglPing = 0,
     mglDrainSystemEvents = 1,
@@ -46,6 +51,8 @@ typedef enum mglCommandCode : uint16_t {
     mglSetSourceColorSpace = 28,
     mglSetDisplayColorTable = 29,
     mglSetWindowLevel = 30,
+    mglGetProtocolVersion = 31,
+    mglSetResultsDetail = 32,
     mglStartBatch = 100,
     mglProcessBatch = 101,
     mglFinishBatch = 102,
@@ -112,6 +119,8 @@ const mglCommandCode mglCommandCodes[] = {
     mglSetSourceColorSpace,
     mglSetDisplayColorTable,
     mglSetWindowLevel,
+    mglGetProtocolVersion,
+    mglSetResultsDetail,
     mglStartBatch,
     mglProcessBatch,
     mglFinishBatch,
@@ -172,6 +181,8 @@ const char* mglCommandNames[] = {
     "mglSetSourceColorSpace",
     "mglSetDisplayColorTable",
     "mglSetWindowLevel",
+    "mglGetProtocolVersion",
+    "mglSetResultsDetail",
     "mglStartBatch",
     "mglProcessBatch",
     "mglFinishBatch",

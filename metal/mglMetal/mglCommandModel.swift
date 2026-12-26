@@ -110,16 +110,75 @@ final class presentedTimeHolder {
 
 /*
  Holder for status and timing around each command, to be set by mglCommandInterface and mglRenderer.
+
+ Every reply reports commandCode, success, processedTime, frameNumber and presentationTarget
+ (see mglCommandInterface writeResults). Detailed results (mglSetResultsDetail) add
+ drawableAcquired and the GPU pipeline stage times, converted to seconds on the mglSecs clock.
  */
 struct mglCommandResults {
     var commandCode: mglCommandCode = mglUnknownCommand
     var success: Bool = false
     var ackTime: Double = 0.0
     var processedTime: Double = 0.0
+    // Number of the presented frame this flush ended (from 1), or 0 when it ended no presented frame.
+    var frameNumber: UInt32 = 0
+    // When the system intended to show that frame (CAMetalDisplayLink target), or 0 when unknown.
+    var presentationTarget: Double = 0.0
+    // Detailed results only.
     var vertexStart: Double = 0.0
     var vertexEnd: Double = 0.0
     var fragmentStart: Double = 0.0
     var fragmentEnd: Double = 0.0
     var drawableAcquired: Double = 0.0
-    var drawablePresented: Double = 0.0
+}
+
+/*
+ mglPresentationLedger keeps the measured presentation time of each presented frame, by frame number.
+
+ Each flush's drawable gets its own presented handler, which records that drawable's own
+ presentedTime here (0 when macOS did not show it). Handlers may run on any thread, so all
+ access is locked. Replies report the times that have arrived since the previous reply, so a
+ frame's measured time arrives with a later reply than the frame's own.
+ */
+final class mglPresentationLedger {
+    private let lock = NSLock()
+    // Frames whose presented handler has not run yet, with the time each was expected (mglSecs).
+    private var pending: [UInt32: Double] = [:]
+    // Measured times that have arrived and not yet been reported.
+    private var arrived: [(frameNumber: UInt32, time: Double)] = []
+    // Give up on frames whose handler has not run after this many seconds.
+    private let pendingLimit = 5.0
+
+    // ================================================================
+    // A frame will be presented: expect its measured time.
+    func expect(frameNumber: UInt32, now: Double) {
+        lock.lock(); defer { lock.unlock() }
+        pending[frameNumber] = now
+        // Forget frames whose handler never ran, so the ledger stays small.
+        if pending.count > 64 { pending = pending.filter { now - $0.value < pendingLimit } }
+    }
+
+    // ================================================================
+    // A frame's presented handler ran: keep its measured time for the next reply.
+    func record(frameNumber: UInt32, time: Double) {
+        lock.lock(); defer { lock.unlock() }
+        pending.removeValue(forKey: frameNumber)
+        arrived.append((frameNumber, time))
+    }
+
+    // ================================================================
+    // Take the measured times that have arrived since the last call.
+    func drain() -> [(frameNumber: UInt32, time: Double)] {
+        lock.lock(); defer { lock.unlock() }
+        let times = arrived
+        arrived.removeAll(keepingCapacity: true)
+        return times
+    }
+
+    // ================================================================
+    // Whether any of the given frames still waits for its measured time.
+    func isPending(upTo frameNumber: UInt32) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return pending.keys.contains { $0 <= frameNumber }
+    }
 }

@@ -23,10 +23,26 @@
 %
 %   results:        struct array with fields describing command results
 %                   including:
+%                       - commandCode, success
 %                       - ackTime: an element of the given ackTime
 %                       - setupTime: an element of the given setupTime
 %                       - processedTime: completion timestamp reported by
 %                         Mgl Metal, negative on error
+%                       - frameNumber: number of the presented frame a
+%                         flush ended (0 when none)
+%                       - presentationTarget: when the system intended to
+%                         show that frame (0 when unknown)
+%                       - presentationMeasured: when it was actually
+%                         shown, if that arrived with this reply (NaN
+%                         otherwise, 0 when macOS did not show it). After a
+%                         batch, every frame has it; after a single flush
+%                         it arrives with a later reply, so it is NaN.
+%                       - drawablePresented: presentationMeasured when
+%                         known, otherwise presentationTarget
+%                       - drawableAcquired, vertexStart, vertexEnd,
+%                         fragmentStart, fragmentEnd: only with detailed
+%                         results on (mglMetalSetResultsDetail), in
+%                         seconds comparable to mglGetSecs; 0 otherwise
 %
 %                   The results struct array will have one element per
 %                   command and per socket, ie size will be
@@ -63,29 +79,61 @@ if nargin < 2 || isempty(ackTime)
     ackTime = 0;
 end
 
-% Read results one field at a time, across all commands and sockets.
-commandCode = mglSocketRead(socketInfo, 'uint16', commandCount);
-success = mglSocketRead(socketInfo, 'uint32', commandCount);
-processedTime = mglSocketRead(socketInfo, 'double', commandCount);
-vertexStart = mglSocketRead(socketInfo, 'double', commandCount);
-vertexEnd = mglSocketRead(socketInfo, 'double', commandCount);
-fragmentStart = mglSocketRead(socketInfo, 'double', commandCount);
-fragmentEnd = mglSocketRead(socketInfo, 'double', commandCount);
-drawableAcquired = mglSocketRead(socketInfo, 'double', commandCount);
-drawablePresented = mglSocketRead(socketInfo, 'double', commandCount);
+% Read results one field at a time, across all commands and sockets
+% (format mglProtocolVersion 2, see sendResults in mglCommandInterface.swift).
+resultSize = [commandCount, numel(socketInfo)];
+commandCode = reshape(mglSocketRead(socketInfo, 'uint16', commandCount), resultSize);
+success = reshape(mglSocketRead(socketInfo, 'uint32', commandCount), resultSize);
+processedTime = reshape(mglSocketRead(socketInfo, 'double', commandCount), resultSize);
+frameNumber = reshape(mglSocketRead(socketInfo, 'uint32', commandCount), resultSize);
+presentationTarget = reshape(mglSocketRead(socketInfo, 'double', commandCount), resultSize);
+
+% Detailed results (mglMetalSetResultsDetail) add these, already in seconds.
+global mgl
+zeroTimes = zeros(resultSize);
+drawableAcquired = zeroTimes;
+vertexStart = zeroTimes;
+vertexEnd = zeroTimes;
+fragmentStart = zeroTimes;
+fragmentEnd = zeroTimes;
+if isfield(mgl, 'resultsDetail') && mgl.resultsDetail
+    drawableAcquired = reshape(mglSocketRead(socketInfo, 'double', commandCount), resultSize);
+    vertexStart = reshape(mglSocketRead(socketInfo, 'double', commandCount), resultSize);
+    vertexEnd = reshape(mglSocketRead(socketInfo, 'double', commandCount), resultSize);
+    fragmentStart = reshape(mglSocketRead(socketInfo, 'double', commandCount), resultSize);
+    fragmentEnd = reshape(mglSocketRead(socketInfo, 'double', commandCount), resultSize);
+end
+
+% Each reply ends with the measured presentation times that arrived since
+% the last reply, a different number per socket. Keep the ones for frames
+% in this reply.
+presentationMeasured = nan(resultSize);
+for iSocket = 1:numel(socketInfo)
+    measuredCount = double(mglSocketRead(socketInfo(iSocket), 'uint32'));
+    if measuredCount > 0
+        measuredFrames = mglSocketRead(socketInfo(iSocket), 'uint32', measuredCount);
+        measuredTimes = mglSocketRead(socketInfo(iSocket), 'double', measuredCount);
+        [isMeasured, where] = ismember(frameNumber(:, iSocket), measuredFrames(:));
+        isMeasured = isMeasured & frameNumber(:, iSocket) > 0;
+        presentationMeasured(isMeasured, iSocket) = measuredTimes(where(isMeasured));
+    end
+end
+
+% The best presentation time known now: measured, otherwise the target.
+drawablePresented = presentationTarget;
+drawablePresented(frameNumber == 0) = 0;
+drawablePresented(~isnan(presentationMeasured)) = presentationMeasured(~isnan(presentationMeasured));
 
 % Deal results to a struct array of size [commandCount, numel(socketInfo)].
-% mglSocketRead represents socket index as the 4th matrix dimension, to
-% accommodate results with up to 3 data dimensions.  Here we are
-% expecting all scalar timestamps, so we can squeeze out any middle
-% dimensions.
-resultSize = [commandCount, numel(socketInfo)];
 results = struct( ...
     'commandCode', sizeForStruct(commandCode, resultSize), ...
     'success', sizeForStruct(success, resultSize), ...
     'ackTime', sizeForStruct(ackTime, resultSize), ...
     'setupTime', sizeForStruct(setupTime, resultSize), ...
     'processedTime', sizeForStruct(processedTime, resultSize), ...
+    'frameNumber', sizeForStruct(frameNumber, resultSize), ...
+    'presentationTarget', sizeForStruct(presentationTarget, resultSize), ...
+    'presentationMeasured', sizeForStruct(presentationMeasured, resultSize), ...
     'vertexStart', sizeForStruct(vertexStart, resultSize), ...
     'vertexEnd', sizeForStruct(vertexEnd, resultSize), ...
     'fragmentStart', sizeForStruct(fragmentStart, resultSize), ...

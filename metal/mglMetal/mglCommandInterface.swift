@@ -77,6 +77,22 @@ class mglCommandInterface {
     // Utility to get system nano time.
     let secs = mglSecs()
 
+    // Measured presentation times of presented frames, reported at the end of each reply.
+    let presentations = mglPresentationLedger()
+
+    // Whether replies include detailed results (drawableAcquired and GPU stage times), set by mglSetResultsDetail.
+    var resultsDetail = false
+
+    // Display frame period in seconds, kept current by the renderer.
+    var framePeriod = 1.0 / 60.0
+
+    // A requested mglFinishBatch waits (across render calls, without blocking) until the batch's
+    // frames have their measured presentation times, or until this many frames have passed.
+    private let finishBatchWaitFrames = 20.0
+    private var finishBatchPending = false
+    private var finishBatchDeadline = 0.0
+    private var finishBatchLastFrame: UInt32 = 0
+
     //\/\/\/\/\/\/\/\/\/\/\/\/\/\/
     // init
     //\/\/\/\/\/\/\/\/\/\/\/\/\/\/
@@ -100,11 +116,33 @@ class mglCommandInterface {
         return nil
     }
 
+    // ================================================================
+    // finishBatch: report the batch once its frames' measured presentation times have arrived.
+    // The renderer calls serviceFinishBatch() every frame until then, so presented handlers
+    // can run whichever thread they use.
     func finishBatch() -> mglCommand? {
+        finishBatchLastFrame = done.map { $0.results.frameNumber }.max() ?? 0
+        finishBatchDeadline = secs.get() + finishBatchWaitFrames * framePeriod
+        finishBatchPending = true
+        _ = serviceFinishBatch()
+        return nil
+    }
+
+    // ================================================================
+    // serviceFinishBatch: write the batch results if a finish is waiting and its frames have
+    // their measured times, or the wait limit has passed (the missing frames are then reported
+    // without measured times). Returns true when the results were written.
+    func serviceFinishBatch() -> Bool {
+        if !finishBatchPending { return false }
+        if presentations.isPending(upTo: finishBatchLastFrame) && secs.get() < finishBatchDeadline { return false }
+        if presentations.isPending(upTo: finishBatchLastFrame) {
+            logger.error(component: "mglCommandInterface", details: "Batch finished without the measured presentation time of some frames.")
+        }
+        finishBatchPending = false
         writeBatchResults()
         done.removeAll()
         self.batchState = .none
-        return nil
+        return true
     }
 
     // Wait for the next command from the client, read it fully, and add to the todo queue for processing.
@@ -155,6 +193,8 @@ class mglCommandInterface {
             case mglMinimize: command = mglMinimizeCommand(commandInterface: self)
             case mglDisplayCursor: command = mglDisplayCursorCommand(commandInterface: self)
             case mglSampleTimestamps: command = mglSampleTimestampsCommand(device: device)
+            case mglGetProtocolVersion: command = mglGetProtocolVersionCommand()
+            case mglSetResultsDetail: command = mglSetResultsDetailCommand(commandInterface: self)
             case mglFlush: command = mglFlushCommand(commandInterface: self)
             case mglBltTexture: command = mglBltTextureCommand(commandInterface: self, device: device)
             case mglSetXform: command = mglSetXformCommand(commandInterface: self)
@@ -303,58 +343,62 @@ class mglCommandInterface {
         todo.insert(command, at: 0)
     }
 
-    // Report command-specific results and timestamps.
+    // ================================================================
+    // Report command-specific query results, then the generic results of one command.
     private func writeResults(command: mglCommand, asPlaceholder: Bool = false) {
         // Write command-specific query results, if any.
         _ = command.writeQueryResults(logger: logger, commandInterface: self)
-
-        // Echo the command code.
-        _ = writeCommand(data: command.results.commandCode)
-
-        // Report an explicit status and the processed time,
-        // which also represents error status as a negative timestamp.
-        if command.results.success || asPlaceholder {
-            _ = writeUInt32(data: 1)
-            _ = writeDouble(data: command.results.processedTime)
-        } else {
-            _ = writeUInt32(data: 0)
+        if !command.results.success && !asPlaceholder {
             logger.error(component: "mglCommandInterface", details: "Command failed: \(String(describing: command))")
-            _ = writeDouble(data: -command.results.processedTime)
         }
-
-        // Report additional, detailed timestamps.
-        _ = writeDouble(data: command.results.vertexStart)
-        _ = writeDouble(data: command.results.vertexEnd)
-        _ = writeDouble(data: command.results.fragmentStart)
-        _ = writeDouble(data: command.results.fragmentEnd)
-        _ = writeDouble(data: command.results.drawableAcquired)
-        _ = writeDouble(data: command.results.drawablePresented)
+        sendResults(commands: [command], asPlaceholder: asPlaceholder)
     }
 
-    // Report generic results and timestamps for a command batch.
+    // ================================================================
+    // Report generic results for a command batch.
     // This omits any command-specific query results.
-    // This writes one field at a time across all commands,
-    // hopefully allowing the client to read in a "vectorized" fashion.
     private func writeBatchResults() {
-        // Echo the command codes.
-        for command in done { _ = writeCommand(data: command.results.commandCode) }
+        sendResults(commands: done)
+    }
 
-        // Report explicit statuses.
-        for command in done { _ = writeUInt32(data: command.results.success ? 1 : 0) }
+    // ================================================================
+    // sendResults: the generic results of one or more commands, in one send (mglProtocolVersion 2).
+    // Each field is written for all commands before the next field, so clients can read each
+    // field as one array:
+    //   commandCode (uint16), success (uint32: 1 or 0),
+    //   processedTime (double, negative on failure),
+    //   frameNumber (uint32, 0 when the command ended no presented frame),
+    //   presentationTarget (double, 0 when unknown),
+    //   detailed results only: drawableAcquired, vertexStart, vertexEnd, fragmentStart, fragmentEnd (double),
+    // then once per reply the measured presentation times that arrived since the last reply:
+    //   count (uint32), frameNumber (uint32 x count), presentedTime (double x count, 0 when not shown).
+    private func sendResults(commands: [mglCommand], asPlaceholder: Bool = false) {
+        var buffer = [UInt8]()
+        buffer.reserveCapacity(commands.count * (resultsDetail ? 66 : 26) + 4)
+        func append<T>(_ value: T) { withUnsafeBytes(of: value) { buffer.append(contentsOf: $0) } }
 
-        // Report processed times, which also represents error status as negatives.
-        for command in done {
-            let timestamp = command.results.success ? command.results.processedTime : -command.results.processedTime
-            _ = writeDouble(data: timestamp)
+        let succeeded = commands.map { $0.results.success || asPlaceholder }
+        for command in commands { append(command.results.commandCode) }
+        for success in succeeded { append(mglUInt32(success ? 1 : 0)) }
+        for (command, success) in zip(commands, succeeded) {
+            append(success ? command.results.processedTime : -command.results.processedTime)
+        }
+        for command in commands { append(command.results.frameNumber) }
+        for command in commands { append(command.results.presentationTarget) }
+        if resultsDetail {
+            for command in commands { append(command.results.drawableAcquired) }
+            for command in commands { append(command.results.vertexStart) }
+            for command in commands { append(command.results.vertexEnd) }
+            for command in commands { append(command.results.fragmentStart) }
+            for command in commands { append(command.results.fragmentEnd) }
         }
 
-        // Report additional, detailed timestamps.
-        for command in done { _ = writeDouble(data: command.results.vertexStart) }
-        for command in done { _ = writeDouble(data: command.results.vertexEnd) }
-        for command in done { _ = writeDouble(data: command.results.fragmentStart) }
-        for command in done { _ = writeDouble(data: command.results.fragmentEnd) }
-        for command in done { _ = writeDouble(data: command.results.drawableAcquired) }
-        for command in done { _ = writeDouble(data: command.results.drawablePresented) }
+        let measured = presentations.drain()
+        append(mglUInt32(measured.count))
+        for entry in measured { append(entry.frameNumber) }
+        for entry in measured { append(entry.time) }
+
+        _ = buffer.withUnsafeBytes { server.sendData(buffer: $0.baseAddress!, byteCount: $0.count) }
     }
 
     //\/\/\/\/\/\/\/\/\/\/\/\/\/\/

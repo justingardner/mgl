@@ -87,7 +87,6 @@
 #include <ApplicationServices/ApplicationServices.h>
 #include <Carbon/Carbon.h>
 #include <CoreServices/CoreServices.h>
-#include <AGL/agl.h>
 
 // Cocoa specific imports.
 // Necessary for the Listner code

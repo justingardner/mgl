@@ -141,7 +141,6 @@ void mglPrivateOpenOnExit()
 //   function declarations   //
 ///////////////////////////////
 unsigned long cglOpen(double *displayNumber, int *screenWidth, int *screenHeight);
-unsigned long aglOpen(double *displayNumber, int *screenWidth, int *screenHeight);
 unsigned long cocoaOpen(double *displayNumber, int *screenWidth, int *screenHeight);
 
 #ifdef __cocoa__
@@ -427,7 +426,6 @@ NSOpenGLView *addOpenGLContext(NSWindow *myWindow, double *displayNumber, int *s
 //   function declarations   //
 ///////////////////////////////
 unsigned long cglOpen(double *displayNumber, int *screenWidth, int *screenHeight);
-unsigned long aglOpen(double *displayNumber, int *screenWidth, int *screenHeight);
 
 ////////////////////
 //   openDisplay  //
@@ -440,141 +438,13 @@ unsigned long openDisplay(double *displayNumber, int *screenWidth, int *screenHe
     contextPointer = cglOpen(displayNumber,screenWidth,screenHeight);
   }
   else {
-    contextPointer = aglOpen(displayNumber,screenWidth,screenHeight);
+    // windowed displays use cocoa (AGL, which carbon windows used, is no longer part of macOS)
+    mexPrintf("(mglPrivateOpen) Windowed displays need the cocoa build\n");
+    contextPointer = 0;
   }
   return(contextPointer);
 }
 
-/////////////////
-//   aglOpen   //
-/////////////////
-unsigned long aglOpen(double *displayNumber, int *screenWidth, int *screenHeight)
-{
-  // get rid of any decimal part
-  *displayNumber = floor(*displayNumber);
-
-  // get status of global variable that sets wether to display
-  // verbose information
-  int verbose = (int)mglGetGlobalDouble("verbose");
-
-  // Holds the pointer to the AGL window if opened.
-  WindowRef         theWindow;
-
-  // Open a Carbon window and set up an AGL rendering context
-  WindowAttributes  windowAttrs;
-  Rect              contentRect;
-  CFStringRef       titleKey;
-  CFStringRef       windowTitle;
-  OSStatus          result;
-
-  //windowAttrs = kWindowInWindowMenuAttribute | kWindowAsyncDragAttribute | kWindowNoUpdatesAttribute | kWindowStandardHandlerAttribute;
-  windowAttrs = kWindowNoUpdatesAttribute | kWindowAsyncDragAttribute;
-  SetRect (&contentRect, 0, 0, *screenWidth, *screenHeight );
-
-  //check to see if we are running within the matlab desktop
-  mxArray *thislhs[1];
-  mxArray *thisrhs = mxCreateString("desktop");
-  mexCallMATLAB(1, thislhs, 1, &thisrhs, "usejava");
-
-  // create a new window
-  if (verbose>1) mexPrintf("(mglPrivateOpen) Creating new window\n");
-  if ((int)mxGetScalar(thislhs[0]) == 1) {
-    if (verbose>1) mexPrintf("(mglPrivateOpen) Desktop. Using kOverlayWindowClass\n");
-    // desktop. Use kOVerlayWindowClass
-    result = CreateNewWindow(kOverlayWindowClass, windowAttrs, &contentRect, &theWindow);
-  }
-  else {
-    if (verbose>1) mexPrintf("(mglPrivateOpen) No desktop. Using kDocumentWindowClass\n");
-    // nojvm, nodesktop
-    result = CreateNewWindow(kDocumentWindowClass, windowAttrs, &contentRect, &theWindow);
-  }
-
-  if (result != noErr) {
-    mexPrintf("(mglPrivateOpen) Could not CreateNewWindow\n");
-    return;
-  }
-
-  // don't ever activate window
-  SetWindowActivationScope(theWindow,kWindowActivationScopeNone);
-
-  // get an event (don't know if this is necessary, but the thought
-  // was to give back control to the OS for some ticks so that it
-  // could do whatever processing it needs to do)-
-  EventRef theEvent;
-  EventTargetRef theTarget;
-  theTarget = GetEventDispatcherTarget();
-  if (verbose>1) mexPrintf("(mglPrivateOpen) ReceiveNextEvent\n");
-  InstallStandardEventHandler(theTarget);
-  if (ReceiveNextEvent(0,NULL,1,true,&theEvent) == noErr) {
-    SendEventToEventTarget(theEvent,theTarget);
-    ReleaseEvent(theEvent);
-  }
-
-  // get a proxy icon for the window
-  if (verbose>1) mexPrintf("(mglPrivateOpen) Setting window proxy and creator\n");
-  result = SetWindowProxyCreatorAndType(theWindow,0,'TEXT',kOnSystemDisk);
-  if (result != noErr) {
-    mexPrintf("(mglPrivateOpen) Could not SetWindowProxyCreatorAndType\n");
-    return;
-  }
-
-  // setting the title: This crashes on the SetWindowTitleWithCFString call
-  if (verbose) mexPrintf("(mglPrivateOpen) Setting the title\n");
-  titleKey = CFSTR("Matlab OpenGL Viewport");
-  windowTitle = CFCopyLocalizedString(titleKey, NULL);
-  result = SetWindowTitleWithCFString (theWindow, windowTitle);
-  CFRelease (titleKey);
-  CFRelease (windowTitle);
-
-
-  /// get the agl PixelFormat
-  if (verbose>1) mexPrintf("(mglPrivateOpen) Getting AGL pixel format\n");
-  GLint attrib[] = {AGL_RGBA, AGL_DOUBLEBUFFER, AGL_STENCIL_SIZE, 8, AGL_ACCELERATED, AGL_NO_RECOVERY, AGL_NONE };
-  AGLPixelFormat aglPixFmt = aglChoosePixelFormat (NULL, 0, attrib);
-  if (aglPixFmt == NULL) {
-    mexPrintf("(mglPrivateOpeen) Could not get AGLPixelFormat\n");
-    return;
-  }
-
-  // set up drawing context
-  if (verbose>1) mexPrintf("(mglPrivateOpen) Getting AGL Context\n");
-  AGLContext aglContextObj = aglCreateContext (aglPixFmt, NULL);
-  if (aglContextObj == NULL) {
-    mexPrintf("(mglPrivateOpen) Could not create agl context\n");
-    return;
-  }
-
-  // clean up pixel format
-  result = aglGetError();
-  aglDestroyPixelFormat(aglPixFmt);
-
-  // insure that we wait for vertical blank on flush
-  if (verbose>1) mexPrintf("(mglPrivateOpen) Setting AGL swap interval\n");
-  GLint sync = 1;
-  aglSetInteger(aglContextObj, AGL_SWAP_INTERVAL, &sync);
-
-  // attach window to context
-  if (verbose>1) mexPrintf("(mglPrivateOpen) Attaching window\n");
-  CGrafPtr winPtr=GetWindowPort ( theWindow );
-  if (!aglSetDrawable( aglContextObj, winPtr)) {
-    mexPrintf("(mglPrivateOpen) Warning: failed to set drawable\n");
-  }
-  if (! aglSetCurrentContext ( aglContextObj )) {
-    mexPrintf("(mglPrivateOpen) warning: failed to set drawable context found\n");
-  }
-  // display the window
-  if (verbose>1) mexPrintf("(mglPrivateOpen) Displaying the window\n");
-  result = TransitionWindow(theWindow,kWindowZoomTransitionEffect,kWindowShowTransitionAction,nil);
-  if (result != noErr) {
-    mexPrintf("(mglPrivateOpen) Could not TransitionWindow\n");
-    return;
-  }
-  if (verbose>1) mexPrintf("(mglPrivateOpen) Repositioning window\n");
-  RepositionWindow (theWindow, NULL, kWindowCascadeOnMainScreen);
-
-  mglSetGlobalDouble("aglWindowPointer",(unsigned long)theWindow);
-  return((unsigned long)aglContextObj);
-}
 #endif //__cocoa__
 /////////////////
 //   cglOpen   //

@@ -69,7 +69,6 @@ void mexFunction(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[])
 ///////////////////////////////
 void cocoaClose(int displayNumber, int verbose);
 void cglClose(int displayNumber, int verbose);
-void aglClose(int displayNumber, int verbose);
 #ifdef __cocoa__
 //////////////////////
 //   closeDisplay   //
@@ -91,7 +90,7 @@ void closeDisplay(int displayNumber,int verbose)
 ////////////////////
 //   cocoaClose   //
 ////////////////////
-void cocoaClose(displayNumber,verbose)
+void cocoaClose(int displayNumber, int verbose)
 {
   if (verbose) mexPrintf("(mglPrivateClose) Closing cocoa window\n");
 
@@ -152,64 +151,6 @@ void closeDisplay(int displayNumber,int verbose)
   if (displayNumber>0) {
     // if it is greater than 0, then it is a full screen CGL context
     cglClose(displayNumber, verbose);
-  }
- // if displayNumber is 0, then it is a window AGL contex 
-  else if (displayNumber==0) {
-    aglClose(displayNumber,verbose);
-  }
-}
-//////////////////
-//   aglClose   //
-//////////////////
-void aglClose(int displayNumber, int verbose)
-{
-  WindowRef winRef;
-  if (verbose) mexPrintf("(mglPrivateClose) Closing AGL context\n");
-    
-  // run in a window: get agl context
-  AGLContext contextObj = aglGetCurrentContext();
-    
-  if (!contextObj) {
-    mexPrintf("(mglPrivateClose) warning: no drawable context found\n");
-  }
-    
-  AGLDrawable drawableObj = aglGetDrawable(contextObj);
-    
-  // Note, rather than destroying the window here, we just
-  // hide it now. This was done in a (failed) effort to improve
-  // stability when running with the Matlab desktop.  The only
-  // thing that apparently helps is not closing the window.
-  //aglSetCurrentContext(NULL);
-  //QDFlushPortBuffer(drawableObj,NULL);
-  // destroy the context
-  //if (QDDone(drawableObj))
-  // clear context and close window
-  //  if (!aglDestroyContext(contextObj)) {
-  //  mexPrintf("(mglPrivateClose) UHOH: aglDestroyContext returned error\n");
-  //  }
-  //else 
-  //  mexPrintf("(mglPrivateClose) Quick draw is blocking close. Try again\n");
-
-  //check to see if we are running within the matlab desktop
-  mxArray *thislhs[1];
-  mxArray *thisrhs = mxCreateString("desktop");
-  mexCallMATLAB(1, thislhs, 1, &thisrhs, "usejava");
-
-  if ((int)mxGetScalar(thislhs[0]) == 1) {
-    if (verbose>1) mexPrintf("(mglPrivateClose) Desktop. Hiding window\n");
-    // desktop. just hide window
-    HideWindow(GetWindowFromPort(drawableObj));
-  }
-  else {
-    if (verbose>1) mexPrintf("(mglPrivateClose) No desktop. Destroying window\n");
-    // otherwise destroy the context
-    winRef = GetWindowFromPort(drawableObj);
-    if (IsValidWindowPtr(winRef)) {
-      DisposeWindow(winRef);
-    }
-    else {
-      mexPrintf("(mglPrivateClose) error: invalid window pointer\n");
-    }
   }
 }
 #endif//__cocoa__

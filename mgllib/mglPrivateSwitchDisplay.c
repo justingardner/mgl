@@ -61,11 +61,6 @@ void mexFunction(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[])
     contextObj = (CGLContextObj)(unsigned long)mglGetGlobalDouble("GLContext");
     CGLSetCurrentContext(contextObj);
   }
-  else {
-    AGLContext contextObj;
-    contextObj = (AGLContext)(unsigned int)mglGetGlobalDouble("GLContext");
-    aglSetCurrentContext(contextObj);
-  }
 #endif//__cocoa__
 #endif//__APPLE__
 //-----------------------------------------------------------------------------------///

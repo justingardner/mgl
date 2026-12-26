@@ -36,30 +36,9 @@
 % results = mglFlush()
 % [cpuAfter, gpuAfter] = mglMetalSampleTimestamps();
 % results2 = mglConvertCommandResults(results, cpuBefore, gpuBefore, cpuAfter, gpuAfter)
+%
+% mglMetal now reports the GPU stage times already converted to seconds
+% comparable to mglGetSecs (with detailed results on, see
+% mglMetalSetResultsDetail), so this function returns the results unchanged.
+% It is kept so that existing code calling it keeps working.
 function results = mglConvertCommandResults(results, cpuBefore, gpuBefore, cpuAfter, gpuAfter)
-
-% Convert specific timestamps from GPU to CPU time.
-% We know which ones to convert because of implementation details,
-% not because there's anything special we can tell about them from here.
-[results.vertexStart] = num2list(gpu2cpu([results.vertexStart], cpuBefore, gpuBefore, cpuAfter, gpuAfter));
-[results.vertexEnd] = num2list(gpu2cpu([results.vertexEnd], cpuBefore, gpuBefore, cpuAfter, gpuAfter));
-[results.fragmentStart] = num2list(gpu2cpu([results.fragmentStart], cpuBefore, gpuBefore, cpuAfter, gpuAfter));
-[results.fragmentEnd] = num2list(gpu2cpu([results.fragmentEnd], cpuBefore, gpuBefore, cpuAfter, gpuAfter));
-
-function cpu = gpu2cpu(gpu, cpuBefore, gpuBefore, cpuAfter, gpuAfter)
-% Leave zeros alone, since these indicate no data.
-if all(gpu == 0)
-    cpu = gpu;
-    return
-end
-
-% Express gpu as a fraction of the range [gpuBefore gpuAfter].
-gpuRange = gpuAfter - gpuBefore;
-gpuFraction = (gpu - gpuBefore) / gpuRange;
-
-% Compute cpu from the same fraction, of the range [cpuBefore, cpuAfter].
-cpuRange = cpuAfter - cpuBefore;
-cpu = cpuBefore + gpuFraction * cpuRange;
-
-function varargout = num2list(numbers)
-varargout = num2cell(numbers);

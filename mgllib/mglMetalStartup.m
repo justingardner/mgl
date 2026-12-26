@@ -100,5 +100,35 @@ socketInfo.onCleanup = onCleanup(@() mglMetalShutdown(socketInfo));
 
 % Now we have a socket connected to an mglMetal process, so we can configure it.
 socketInfo.command = mglSocketCommandTypes();
+
+% Check that mglMetal sends command results in the format that
+% mglReadCommandResults reads (mglProtocolVersion in mglCommandTypes.h). An
+% mglMetal that predates this check acknowledges it but sends no answer.
+mglResultsFormat = 2;
+fix = 'Rebuild mglMetal (mgl/metal/mglMetal.xcodeproj) and the mex files (mglMakeMetal) from the same mgl version.';
+if ~isfield(socketInfo.command, 'mglGetProtocolVersion')
+    socketInfo = [];
+    error('(mglMetalStartup) The mglSocketCommandTypes mex file predates mglGetProtocolVersion. %s', fix);
+end
+mglSocketWrite(socketInfo, socketInfo.command.mglGetProtocolVersion);
+mglSocketRead(socketInfo, 'double');
+timer = tic();
+while ~mglSocketDataWaiting(socketInfo) && toc(timer) < 2
+end
+if ~mglSocketDataWaiting(socketInfo)
+    socketInfo = [];
+    error('(mglMetalStartup) %s is older than this mgl and sends command results in a format mgl can no longer read. %s', mglMetalApp, fix);
+end
+appFormat = mglSocketRead(socketInfo, 'uint32');
+global mgl
+mgl.resultsDetail = false;
+mglReadCommandResults(socketInfo);
+if appFormat ~= mglResultsFormat
+    socketInfo = [];
+    error('(mglMetalStartup) mglMetal sends command results format %d, but this mgl reads format %d. %s', appFormat, mglResultsFormat, fix);
+end
+
+% A reused mglMetal may still have detailed results on: turn them off to match.
+mglMetalSetResultsDetail(false, socketInfo);
 mglMetalSetWindowFrameInDisplay(whichScreen, [screenX, screenY, screenWidth, screenHeight], socketInfo);
 mglMetalFullscreen(isFullscreen, socketInfo);

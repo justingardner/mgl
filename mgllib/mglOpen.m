@@ -203,7 +203,7 @@ end
 % round down to remove any decimal alpha request
 whichScreen = floor(whichScreen);
 
-% if this is an AGL screen then move it to 0,0
+% if this is a windowed screen then move it to 0,0
 if whichScreen == 0
   if ~openDisplay
 %    mglMoveWindow(10,30);
